@@ -59,6 +59,11 @@ class PlaybackEngine:
         self._current_url: str = ""
         self._current_title: str = ""
         self._current_artist: str = ""
+        # The song a radio station says it is playing now. Kept apart from
+        # _current_title, which stays the station's name: errors, reconnects,
+        # history and statistics must not call the station after a song.
+        self._song_title: str = ""
+        self._song_artist: str = ""
         self._volume: float = 0.8
         self._rate: float = 1.0
         self._pan: float = 0.0
@@ -123,8 +128,14 @@ class PlaybackEngine:
         self._on_early_end = None
         self._radio_healthy_since: float | None = None
         self._radio_connected = False
-        self._radio_reconnecting = False
+        # The attempt number while play() is reopening a dropped station, else 0.
+        self._radio_reconnecting = 0
         self._radio_open_failed = False
+        # Recovery from a dropped broadcast: the attempt being waited for or
+        # tried (0 = none), the latest failure, and whether we have given up.
+        self._radio_recovering = 0
+        self._radio_drop_error = ""
+        self._radio_gave_up = False
         # Live time-shift (Jump Back/Forward 15s): an ffmpeg tee keeps
         # writing the live stream to a temp buffer file while the user is
         # behind live; the BASS host plays that file instead of the
@@ -184,6 +195,13 @@ class PlaybackEngine:
         # Auto-reconnect recovers dropped broadcasts. An initial open failure
         # is terminal: retrying it generates repeated modal error dialogs.
         self._radio_open_failed = not self._radio_connected
+        if (not self._radio_open_failed and self._is_live and self._auto_reconnect
+                and not self._is_video_active):
+            # Still being recovered: say nothing yet. The "stopped" state that
+            # follows starts the next attempt, or reports that we gave up.
+            self._radio_drop_error = message
+            log.warning("%s", message)
+            return
         url = self._current_url or ""
         if self._radio_open_failed and url.startswith(("http://", "https://")):
             # An open that failed outright may be a region block rather than a
@@ -206,6 +224,8 @@ class PlaybackEngine:
             return
         if state == self.STATE_PLAYING:
             self._radio_connected = True
+            self._radio_recovering = 0
+            self._radio_drop_error = ""
             if self._radio_healthy_since is None:
                 self._radio_healthy_since = time.monotonic()
         else:
@@ -225,12 +245,17 @@ class PlaybackEngine:
         if self._reconnect_attempts >= self._MAX_RECONNECT_ATTEMPTS:
             log.warning("Radio reconnect limit reached for '%s' after %s attempts",
                         self._current_title, self._reconnect_attempts)
+            # A stalled stream is still open and may yet carry on by itself.
+            if not stalled:
+                self._give_up_reconnecting()
             return
         generation = self._playback_generation
         with self._restart_lock:
             if self._reconnect_timer is not None:
                 return
-            timer = threading.Timer(self._reconnect_interval,
+            attempt = self._reconnect_attempts + 1
+            self._radio_recovering = attempt
+            timer = threading.Timer(self._reconnect_delay(attempt),
                                     self._reconnect_radio,
                                     args=(bass, generation, stalled))
             timer.daemon = True
@@ -247,8 +272,10 @@ class PlaybackEngine:
             with self._restart_lock:
                 self._reconnect_timer = None
             if not stalled and bass.state != self.STATE_STOPPED:
+                self._radio_recovering = 0
                 return
             if bass.state == self.STATE_PAUSED:
+                self._radio_recovering = 0
                 return
             if self._reconnect_attempts >= self._MAX_RECONNECT_ATTEMPTS:
                 log.warning("Radio reconnect limit reached for '%s'", self._current_title)
@@ -258,13 +285,55 @@ class PlaybackEngine:
                         self._current_title, attempt, self._MAX_RECONNECT_ATTEMPTS)
             # Keep the recovery session distinct from a new user selection.
             # A temporary failure on a reopen must use the remaining retry budget.
-            self._radio_reconnecting = True
+            self._radio_reconnecting = attempt
             try:
                 self.play(self._current_url, self._current_title, self._current_artist,
                           is_live=True)
             finally:
-                self._radio_reconnecting = False
+                self._radio_reconnecting = 0
             self._reconnect_attempts = attempt
+
+    LONGEST_RECONNECT_WAIT = 30.0
+
+    def _reconnect_delay(self, attempt: int) -> float:
+        """Seconds to wait before this attempt: the chosen interval, doubling each
+        time. A network or VPN that has dropped often needs a minute to return, and
+        attempts that fail at once would otherwise all be used up in seconds."""
+        longest = max(self.LONGEST_RECONNECT_WAIT, self._reconnect_interval)
+        return min(longest, self._reconnect_interval * 2 ** (attempt - 1))
+
+    def _give_up_reconnecting(self) -> None:
+        """Tell the listener, once, that a dropped station could not be recovered."""
+        self._radio_recovering = 0
+        if self._radio_gave_up:
+            return
+        self._radio_gave_up = True
+        tries = self._reconnect_attempts
+        message = (f"Lost the connection to {self._current_title or 'the station'} and could "
+                   f"not reconnect after {tries} attempt{'' if tries == 1 else 's'}.")
+        if self._radio_drop_error:
+            detail = self._radio_drop_error.split("': ", 1)[-1]
+            message += f"\n\nLast error: {detail}"
+        self._notify_error(message)
+
+    def reconnect_status(self) -> str:
+        """What to show while a dropped station is being recovered, else ""."""
+        if not self._radio_recovering:
+            return ""
+        return (f"Reconnecting to {self._current_title or 'the station'} "
+                f"(attempt {self._radio_recovering} of {self._MAX_RECONNECT_ATTEMPTS})")
+
+    def set_now_playing_song(self, artist: str, title: str) -> None:
+        """Record the song a station has announced, without renaming the station."""
+        self._song_artist = artist
+        self._song_title = title
+
+    def track_metadata(self) -> tuple[str, str]:
+        """(artist, title) of what is being heard: the announced song for a radio
+        station, otherwise the item that was played."""
+        if self._song_title:
+            return self._song_artist, self._song_title
+        return self._current_artist, self._current_title
 
 
     # ---------------------------------------------------------------------
@@ -313,10 +382,15 @@ class PlaybackEngine:
         self._duration = duration
         self._http_headers = http_headers or {}
         self._video_inputs = video_inputs or {}
-        self._reconnect_attempts = 0
+        self._reconnect_attempts = self._radio_reconnecting
+        self._radio_recovering = self._radio_reconnecting
+        if not self._radio_reconnecting:
+            self._radio_drop_error = ""
+        self._radio_gave_up = False
         self._radio_healthy_since = None
-        self._radio_connected = self._radio_reconnecting
+        self._radio_connected = bool(self._radio_reconnecting)
         self._radio_open_failed = False
+        self._song_title = self._song_artist = ""
         self._replaygain_db = self._compute_replaygain(url)
 
         if is_video:
@@ -363,6 +437,8 @@ class PlaybackEngine:
         self._current_url = url
         self._current_title = title
         self._current_artist = artist
+        self._song_title = self._song_artist = ""
+        self._radio_recovering = 0
         self._is_live = False
         self._duration = duration
         self._reconnect_attempts = 0
@@ -697,6 +773,7 @@ class PlaybackEngine:
                     self._process.kill()
             self._process = None
             self._close_ffplay_log()
+        self._radio_recovering = 0
         self._state = self.STATE_STOPPED
         self._position = 0.0
         self._notify_state()

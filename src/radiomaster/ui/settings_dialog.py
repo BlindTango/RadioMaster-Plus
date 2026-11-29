@@ -300,7 +300,8 @@ class RadioPanel(SettingsPanel):
         sizer.Add(self.reconnect_attempts_spin, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 5)
 
         sizer.Add(
-            wx.StaticText(self, label="Interval between reconnect attempts (seconds):"),
+            wx.StaticText(self, label="Wait before the first reconnect attempt "
+                                      "(seconds, doubling up to 30):"),
             0, wx.ALL, 5,
         )
         self.reconnect_interval_spin = wx.SpinCtrl(
@@ -308,7 +309,8 @@ class RadioPanel(SettingsPanel):
             min=1, max=30,
         )
         set_accessible_name(
-            self.reconnect_interval_spin, "Interval between reconnect attempts (seconds)"
+            self.reconnect_interval_spin,
+            "Wait before the first reconnect attempt (seconds, doubling up to 30)"
         )
         sizer.Add(self.reconnect_interval_spin, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 5)
         self.auto_reconnect_chk.Bind(wx.EVT_CHECKBOX, self._on_auto_reconnect_changed)

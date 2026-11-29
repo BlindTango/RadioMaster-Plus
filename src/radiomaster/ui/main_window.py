@@ -1340,8 +1340,12 @@ class MainWindow(wx.Frame):
 
     def _on_engine_state(self, state: str) -> None:
         """Handle playback engine state changes."""
-        self._status_bar.set_status(_(state.capitalize()))
-        self._status_bar.set_source(self._engine._current_title if state != "stopped" else "")
+        # While a dropped station is being recovered, say so instead of
+        # "Stopped", and keep showing which station it is.
+        reconnecting = "" if state == "playing" else self._engine.reconnect_status()
+        self._status_bar.set_status(reconnecting or _(state.capitalize()))
+        self._status_bar.set_source(
+            self._engine._current_title if reconnecting or state != "stopped" else "")
         if state == "stopped":
             # Nothing playing -- clear the now-stale time/buffer readouts
             # instead of leaving the last track's numbers stuck on screen.
@@ -1434,13 +1438,10 @@ class MainWindow(wx.Frame):
             pass
 
     def _on_radio_now_playing_changed(self, artist: str, title: str) -> None:
-        """ICY metadata gave us the actual song now playing, not just the
-        station name -- engine._current_title/_current_artist otherwise
-        only ever held the station's own name (set once at play() time)
-        and an empty artist, which no lyrics provider can match against
-        anything. This is what actually makes lyrics work for radio."""
-        self._engine._current_artist = artist
-        self._engine._current_title = title
+        """ICY metadata gave us the actual song now playing. Record it for the
+        lyrics lookup, which cannot match a station's name against anything.
+        The station keeps its own name everywhere else."""
+        self._engine.set_now_playing_song(artist, title)
         # A radio station's play() only ever runs once, when it's tuned
         # in -- engine.position keeps counting from then, not from when
         # this new song actually started. Recording position *now* (the
@@ -1471,8 +1472,8 @@ class MainWindow(wx.Frame):
         """
         import threading
         from radiomaster.services.lyrics_service import LyricsService
-        artist = self._engine._current_artist or ""
-        title = self._engine._current_title or ""
+        artist, title = self._engine.track_metadata()
+        artist, title = artist or "", title or ""
         if not title:
             return
         request_key = (self._engine._current_url or "", artist, title)

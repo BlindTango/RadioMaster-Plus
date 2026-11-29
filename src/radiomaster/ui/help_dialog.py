@@ -90,8 +90,11 @@ QUICK_START_TOPICS: list[tuple[str, str]] = [
     )),
     ("Recover a Dropped Radio Station", (
         "In Settings > Radio, enable Auto-reconnect on stream loss and choose "
-        "the attempt limit and retry interval. A dropped or stalled live station "
-        "is reopened automatically. Stop, a new playback selection, or disabling "
+        "the attempt limit and the wait before the first attempt; each further wait "
+        "doubles, up to 30 seconds. A dropped or stalled live station is reopened "
+        "automatically. Meanwhile the status bar says Reconnecting, with the station's "
+        "name and attempt number; an error message appears only if every attempt "
+        "fails. Stop, a new playback selection, or disabling "
         "auto-reconnect cancels pending retries. Paused items and finished podcast "
         "episodes or local files are not restarted.\n\n"
         "If recovery gives up, select the station and press Enter to try again, "
@@ -113,6 +116,15 @@ QUICK_START_TOPICS: list[tuple[str, str]] = [
         "If no stream is found or the scan limit is reached, try a more specific "
         "Listen Live page. Players requiring JavaScript execution or a sign-in may "
         "not expose a stream. Some addresses expire; scan again if a saved link stops working."
+    )),
+    ("What's New in Version 1.4.6", (
+        "A station now keeps its own name while songs change. Before, the song title took the "
+        "station's place in error messages, reconnect attempts and new history entries.\n\n"
+        "While a dropped station is being reconnected, no error message interrupts you: the "
+        "status bar says Reconnecting, with the station's name and the attempt number. The "
+        "wait doubles after each attempt, up to 30 seconds, so a network or VPN that has "
+        "dropped has time to return. One error appears only if every attempt fails. The "
+        "setting is now called Wait before the first reconnect attempt."
     )),
     ("What's New in Version 1.4.5", (
         "Windows Defender flagged the 1.4.4 program file as Trojan:Win32/Bearfoos.A!ml, a "
@@ -342,6 +354,11 @@ QUICK_START_TOPICS: list[tuple[str, str]] = [
 
 
 RELEASE_NOTES_TOPICS: list[tuple[str, str]] = [
+    ("Version 1.4.6", (
+        "Radio: a song announced by a station no longer replaces the station's name. "
+        "Reconnecting a dropped station is quiet (status bar only), waits longer each time "
+        "(doubling, up to 30 seconds), and shows one error only if every attempt fails."
+    )),
     ("Version 1.4.5", (
         "Packaging: the program file now carries Windows version details and is never "
         "compressed, after Windows Defender wrongly flagged the 1.4.4 program file. No change "

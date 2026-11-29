@@ -221,7 +221,8 @@ def test_failed_reopen_uses_remaining_reconnect_budget():
             assert engine.state == "playing"
             assert engine._reconnect_attempts == 2
             assert not engine._radio_open_failed
-            assert len(errors) == 1
+            assert errors == []        # recovered, so the listener saw no error
+            assert engine.reconnect_status() == ""
     finally:
         engine.close()
         for backend in hosts:
@@ -265,6 +266,133 @@ def test_failed_open_stops_retrying_and_another_station_can_play():
                 time.sleep(0.01)
             assert engine.state == "playing"
             assert not engine._radio_open_failed
+    finally:
+        engine.close()
+        for backend in hosts:
+            backend.close()
+
+
+def test_a_song_announcement_does_not_rename_the_station():
+    engine, bass = radio()
+    engine.set_now_playing_song("Vicky Sampson", "African Dream")
+    assert engine.current_title == "Test station"
+    assert engine.track_metadata() == ("Vicky Sampson", "African Dream")
+    with patch.object(engine, "play") as play:
+        engine._reconnect_radio(bass, engine.playback_generation, False)
+    play.assert_called_once_with(engine.current_url, "Test station", "", is_live=True)
+
+
+def test_a_new_selection_forgets_the_previous_song():
+    engine = PlaybackEngine()
+    engine.set_now_playing_song("Artist", "Song")
+    with patch.object(engine, "_ensure_bass_radio", return_value=Mock()):
+        engine.play("https://station.example/other", "Other FM", is_live=True)
+    assert engine.track_metadata() == ("", "Other FM")
+
+
+def test_waits_double_up_to_thirty_seconds():
+    engine, _bass = radio()
+    engine.set_reconnect_settings(7, 2.0)
+    assert [engine._reconnect_delay(n) for n in range(1, 8)] == [2, 4, 8, 16, 30, 30, 30]
+    engine.set_reconnect_settings(3, 45)      # a longer choice is never shortened
+    assert [engine._reconnect_delay(n) for n in (1, 2)] == [45, 45]
+
+
+def test_a_drop_being_recovered_shows_status_and_no_error():
+    engine, bass = radio()
+    errors = []
+    engine.on_error(errors.append)
+    engine._on_bass_state(bass, "playing")
+    engine._on_bass_error(bass, "BASS could not play 'Test station': connection timed out")
+    with patch("radiomaster.engine.playback_engine.threading.Timer") as timer:
+        engine._on_bass_state(bass, "stopped")
+    assert errors == []
+    assert timer.call_args.args[0] == 2.0
+    assert engine.reconnect_status() == "Reconnecting to Test station (attempt 1 of 5)"
+    engine._on_bass_state(bass, "playing")
+    assert engine.reconnect_status() == ""
+
+
+def test_one_error_is_shown_when_every_attempt_has_failed():
+    engine, bass = radio()
+    errors = []
+    engine.on_error(errors.append)
+    engine._radio_connected = True
+    engine._reconnect_attempts = engine._MAX_RECONNECT_ATTEMPTS
+    engine._on_bass_error(bass, "BASS could not play 'Test station': connection timed out")
+    assert errors == []
+    engine._on_bass_state(bass, "stopped")
+    engine._on_bass_state(bass, "stopped")
+    assert errors == ["Lost the connection to Test station and could not reconnect after "
+                      "5 attempts.\n\nLast error: connection timed out"]
+    assert engine.reconnect_status() == ""
+
+
+def test_a_stall_at_the_limit_does_not_claim_the_station_is_lost():
+    engine, bass = radio()
+    errors = []
+    engine.on_error(errors.append)
+    engine._reconnect_attempts = engine._MAX_RECONNECT_ATTEMPTS
+    engine._schedule_radio_reconnect(bass, stalled=True)
+    assert errors == []
+
+
+def test_with_auto_reconnect_off_a_drop_is_reported_at_once():
+    engine, bass = radio()
+    engine.set_auto_reconnect(False)
+    errors = []
+    engine.on_error(errors.append)
+    engine._on_bass_state(bass, "playing")
+    engine._on_bass_error(bass, "Host exited")
+    assert errors == ["Host exited"]
+
+
+def test_stop_ends_the_reconnecting_status():
+    engine, bass = radio()
+    with patch("radiomaster.engine.playback_engine.threading.Timer"):
+        engine._on_bass_state(bass, "stopped")
+    assert engine.reconnect_status()
+    engine.stop(wait=False)
+    assert engine.reconnect_status() == ""
+
+
+def test_a_station_that_never_comes_back_gives_exactly_one_error():
+    hosts = []
+    engine = PlaybackEngine()
+    engine.set_auto_reconnect(True)
+    engine.set_reconnect_settings(3, 0.5)
+    errors = []
+    engine.on_error(errors.append)
+
+    def create():
+        first = not hosts
+        script = (
+            "import json,sys\n"
+            "print(json.dumps({'ok':True,'ready':True}),flush=True)\n"
+            "statuses=0\n"
+            "for line in sys.stdin:\n"
+            " command=json.loads(line)\n"
+            " statuses += command['cmd']=='status'\n"
+            f" rejected={not first!r} and command['cmd']=='play'\n"
+            f" state=0 if {first!r} and statuses>1 else 1\n"
+            " print(json.dumps({'ok':not rejected,'state':state,'error':'Still down'}),flush=True)\n"
+            " if command['cmd']=='quit': break\n"
+        )
+        backend = BassRadioEngine([sys.executable, "-u", "-c", script], os.environ.copy())
+        hosts.append(backend)
+        return backend
+
+    try:
+        with patch.object(BassRadioEngine, "create_if_available", side_effect=create):
+            engine.play("https://station.example/live", "Test radio", is_live=True)
+            engine.set_now_playing_song("Vicky Sampson", "African Dream")
+            deadline = time.monotonic() + 10
+            while not errors and time.monotonic() < deadline:
+                time.sleep(0.02)
+            time.sleep(0.8)
+        assert len(hosts) == 4                      # the first connection and 3 retries
+        assert errors == ["Lost the connection to Test radio and could not reconnect "
+                          "after 3 attempts.\n\nLast error: Still down"]
     finally:
         engine.close()
         for backend in hosts:

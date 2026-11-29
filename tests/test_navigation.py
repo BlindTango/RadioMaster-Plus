@@ -797,7 +797,7 @@ class TestRadioSettings:
             assert panel.country_combo.GetName() == "Default Country"
             assert panel.reconnect_attempts_spin.GetName() == "Reconnect attempts before giving up"
             assert panel.reconnect_interval_spin.GetName() == (
-                "Interval between reconnect attempts (seconds)"
+                "Wait before the first reconnect attempt (seconds, doubling up to 30)"
             )
             assert panel.update_now_status.GetName() == "Station list update status"
             assert panel.station_updater is win._station_updater
@@ -1064,7 +1064,7 @@ class TestLyricsFetch:
     RadioPanel.on_now_playing_changed, fired from parsed ICY metadata) is
     what actually gives the engine the real song."""
 
-    def test_now_playing_change_updates_engine_track_info(self, app_and_window) -> None:
+    def test_now_playing_change_keeps_the_station_name(self, app_and_window) -> None:
         app, win = app_and_window
         win._engine._current_title = "My Station Name"
         win._engine._current_artist = ""
@@ -1072,8 +1072,8 @@ class TestLyricsFetch:
         with patch("radiomaster.services.lyrics_service.LyricsService.fetch_lyrics", return_value=None):
             win._on_radio_now_playing_changed("Real Artist", "Real Song")
 
-        assert win._engine._current_artist == "Real Artist"
-        assert win._engine._current_title == "Real Song"
+        assert win._engine.track_metadata() == ("Real Artist", "Real Song")
+        assert win._engine._current_title == "My Station Name"
 
     def test_now_playing_change_captures_song_start_offset(self, app_and_window) -> None:
         """A radio station's play() only ever runs once, when it's tuned

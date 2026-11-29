@@ -298,8 +298,13 @@ MANUAL_SECTIONS: list[tuple[str, list[tuple[str, str]]]] = [
             separate from saved Favorites.
 
             Settings > Radio > Auto-reconnect on stream loss controls recovery attempts.
-            Set the number of attempts and the interval between them. A dropped stream or
-            detected decoder stall opens a fresh audio host after the interval. Recovery
+            Set the number of attempts and the wait before the first one. A dropped stream or
+            detected decoder stall opens a fresh audio host after that wait. Each further
+            wait is twice the one before, up to 30 seconds (or your chosen wait if it is
+            longer), so a network or VPN that has dropped has time to come back. While this
+            is going on the status bar says Reconnecting, with the station's name and the
+            attempt number, and no error message is shown. One error message appears only
+            if every attempt fails. The station keeps its own name while songs change. Recovery
             gives up at the attempt limit; ten seconds of healthy playback restores the
             retry allowance. Press Stop, choose another source, or disable auto-reconnect
             to cancel pending recovery. Paused items and completed podcasts or local
@@ -1146,7 +1151,7 @@ MANUAL_SECTIONS: list[tuple[str, list[tuple[str, str]]]] = [
             Show duplicate stations controls whether repeated station names remain visible.
 
             Auto-reconnect on stream loss enables recovery. Reconnect attempts before
-            giving up and Interval between reconnect attempts control its limits.
+            giving up and Wait before the first reconnect attempt control its limits.
             Automatically play the last station on launch starts that station on a
             future application launch when enabled.
 
