@@ -14,6 +14,9 @@ With Auto-reconnect on stream loss turned on, when a playing station drops:
 
 Unchanged: a station that fails when you first choose it is reported at once, and so is a dropout when auto-reconnect is off. Stop, or choosing something else, cancels reconnecting.
 
+## Also included
+- The bundled yt-dlp is 2026.11.23 (matches the fingerprint of the official yt-dlp release).
+
 ## Known limits
 - Tested with a simulated audio engine, not with a real network or VPN dropout.
 - It is not confirmed whether a screen reader announces the Reconnecting status on its own.
